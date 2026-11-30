@@ -656,7 +656,7 @@ function renderCompare(sA, sB) {
 function makeCmpChart(canvasId, labels, valA, valB, metric, stroke, event, lblA, lblB, bandGroups) {
   const ctx = document.getElementById(canvasId)?.getContext("2d");
   if (!ctx) return;
-  const range = getYRange(event || "", stroke || "", metric);
+  const range = autoYRange([...valA, ...valB], metric);
   const cA = "#2980b9", cB = "#e74c3c";
 
   const bandPlugin = {
@@ -852,11 +852,30 @@ const Y_RANGES = {
 };
 
 function getYRange(event, stroke, metric) {
-  // _graph_y_range と同じ優先順で探す
   for (const key of [`${event}_${stroke}`, event, stroke, ""]) {
     if (Y_RANGES[key]?.[metric]) return Y_RANGES[key][metric];
   }
   return [null, null];
+}
+
+// 自動スケール: データの実値から min/max を計算し、最小スパンとパディングを保証
+const AUTO_MIN_SPAN = { SV: 0.40, ST: 0.40, SL: 0.50 };
+function autoYRange(values, metric) {
+  const valid = [].concat(values).filter(v => v != null && isFinite(v));
+  if (!valid.length) return [undefined, undefined];
+  const minSpan = AUTO_MIN_SPAN[metric] ?? 0.5;
+  let lo = Math.min(...valid);
+  let hi = Math.max(...valid);
+  if (hi - lo < minSpan) {
+    const mid = (lo + hi) / 2;
+    lo = mid - minSpan / 2;
+    hi = mid + minSpan / 2;
+  }
+  const pad = (hi - lo) * 0.15;
+  return [
+    Math.round((lo - pad) * 100) / 100,
+    Math.round((hi + pad) * 100) / 100
+  ];
 }
 
 // 50mラップ／IM泳法ごとの背景色（PDFのLAP_BG_COLORSと同じ色）
@@ -865,7 +884,7 @@ const IM_BAND_COLORS = ["rgba(234,240,251,0.6)", "rgba(253,242,227,0.6)",
 
 function makeChart(canvasId, labels, values, metric, stroke, bandGroups, event) {
   const ctx = document.getElementById(canvasId).getContext("2d");
-  const range = getYRange(event || "", stroke || "", metric);
+  const range = autoYRange(values, metric);
   const color = metric === "SV" ? "#2980b9" : metric === "ST" ? "#e67e22" : "#27ae60";
 
   // 背景バンドプラグイン
