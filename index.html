@@ -110,12 +110,15 @@ tr:last-child td { border-bottom: none; }
 /* 比較ページ */
 .cmp-header-bar { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin:4px 0 14px; }
 .cmp-badge { padding:5px 13px; border-radius:16px; font-size:12px; font-weight:700; }
-.cmp-badge.a { background:#d6eaf8; color:#1a5276; }
-.cmp-badge.b { background:#fadbd8; color:#922b21; }
-.cmp-tbl th.ha { background:#1a5276; }
-.cmp-tbl th.hb { background:#922b21; }
 .cmp-tbl td.dg { color:#1e8449; font-weight:600; }
 .cmp-tbl td.dr { color:#c0392b; font-weight:600; }
+.cmp-add-btn { width:100%; background:#e8f4fd; color:#1a5276; border:1px solid #aed6f1;
+               border-radius:8px; padding:8px 14px; font-size:13px; cursor:pointer;
+               margin-bottom:6px; text-align:center; }
+.cmp-add-btn:hover { background:#d1eaf8; }
+.cmp-rm-btn  { background:none; border:1px solid #ccc; border-radius:5px;
+               color:#999; font-size:11px; cursor:pointer; padding:2px 7px; }
+.cmp-rm-btn:hover { color:#c0392b; border-color:#c0392b; }
 </style>
 <script defer src="/_vercel/insights/script.js"></script>
 </head>
@@ -154,16 +157,8 @@ tr:last-child td { border-bottom: none; }
       <div class="cmp-selrow" style="margin-bottom:8px">
         <select id="cmp-event" onchange="onCmpEvent()" style="width:100%"><option value="">種目を選択</option></select>
       </div>
-      <div class="cmp-group">
-        <div class="cmp-group-lbl">▶ セッション A</div>
-        <select id="cmp-na" class="cmp-session-sel" onchange="onCmpName('a')"><option value="">選手を選択</option></select>
-        <select id="cmp-sa" class="cmp-session-sel"><option value="">レースを選択</option></select>
-      </div>
-      <div class="cmp-group">
-        <div class="cmp-group-lbl b">▶ セッション B</div>
-        <select id="cmp-nb" class="cmp-session-sel" onchange="onCmpName('b')"><option value="">選手を選択</option></select>
-        <select id="cmp-sb" class="cmp-session-sel"><option value="">レースを選択</option></select>
-      </div>
+      <div id="cmp-sessions"></div>
+      <button class="cmp-add-btn" id="cmp-add-btn" onclick="addCmpSession()">＋ レースを追加（最大4）</button>
       <button class="cmp-go-btn" onclick="startCompare()">⚖️ 比較する</button>
     </div>
   </div>
@@ -191,6 +186,12 @@ const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZ
 
 let allSessions = [];
 let selectedAthlete = "";
+
+// 比較モード: N件対応
+const CMP_COLORS = ["#2980b9", "#e74c3c", "#27ae60", "#e67e22"];
+const CMP_LABELS = ["A", "B", "C", "D"];
+const CMP_MAX    = 4;
+let _cmpCount    = 2;
 
 function fmtTime(s) {
   if (s == null) return "-";
@@ -316,15 +317,13 @@ async function loadDashboard() {
       picker.appendChild(btn);
     });
 
-    // 比較モード用の選手プルダウンも同時に生成
-    ["cmp-na", "cmp-nb"].forEach(id => {
-      const s = document.getElementById(id);
-      names.forEach(n => { const o = document.createElement("option"); o.value = n; o.textContent = n; s.appendChild(o); });
-    });
     // 比較モード共通種目プルダウン
     const cmpESel = document.getElementById("cmp-event");
     sortEventLabels([...new Set(allSessions.map(s => getEventLabel(s)).filter(Boolean))])
       .forEach(e => { const o = document.createElement("option"); o.value = e; o.textContent = e; cmpESel.appendChild(o); });
+
+    // 比較モードのセッションスロットを構築
+    buildCmpSessions();
 
     hide("loading");
     show("page-dashboard");
@@ -437,230 +436,297 @@ function sortEventLabels(labels) {
   });
 }
 
-function onCmpName(ab) {
-  const name  = document.getElementById(`cmp-n${ab}`).value;
-  const event = document.getElementById("cmp-event").value;
-  const sSel  = document.getElementById(`cmp-s${ab}`);
-  const filtered = allSessions.filter(s =>
-    (!name  || s.athlete_name === name) && (!event || getEventLabel(s) === event)
-  );
-  _buildOpts(sSel, filtered.map(s => {
-    const t = s.data?.timing ? calcRaceTime(s.data.timing) : null;
-    const round = s.data?.athlete?.round_name || "";
-    return { val: s.share_token, lbl: `${s.competition || "-"}  ${s.date || "-"}  ${round ? "[" + round + "] " : ""}${fmtTime(t)}` };
-  }));
+// ── 比較モード: N件対応 ──
+
+function buildCmpSessions(savedNames, savedRaces) {
+  const container = document.getElementById("cmp-sessions");
+  if (!container) return;
+  container.innerHTML = "";
+  for (let i = 0; i < _cmpCount; i++) {
+    const lbl   = CMP_LABELS[i];
+    const color = CMP_COLORS[i];
+    const div = document.createElement("div");
+    div.className = "cmp-group";
+    div.id = `cmp-grp-${i}`;
+    div.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+        <div class="cmp-group-lbl" style="margin-bottom:0;color:${color}">▶ レース ${lbl}</div>
+        ${i >= 2 ? `<button class="cmp-rm-btn" onclick="removeCmpSession(${i})">× 削除</button>` : ""}
+      </div>
+      <select id="cmp-n${i}" class="cmp-session-sel" onchange="onCmpNameIdx(${i})"><option value="">選手を選択</option></select>
+      <select id="cmp-s${i}" class="cmp-session-sel" style="margin-top:4px"><option value="">レースを選択</option></select>
+    `;
+    container.appendChild(div);
+  }
+  document.getElementById("cmp-add-btn").style.display = _cmpCount >= CMP_MAX ? "none" : "";
+  _populateCmpAthletes(savedNames, savedRaces);
 }
 
-function onCmpEvent() {
-  const event = document.getElementById("cmp-event").value;
-  // 種目に合う選手だけに絞り込む（種目未選択なら全員）
+function _populateCmpAthletes(savedNames, savedRaces) {
+  const event = document.getElementById("cmp-event")?.value || "";
   const validNames = event
     ? [...new Set(allSessions.filter(s => getEventLabel(s) === event).map(s => s.athlete_name).filter(Boolean))].sort()
     : [...new Set(allSessions.map(s => s.athlete_name).filter(Boolean))].sort();
-
-  ["a", "b"].forEach(ab => {
-    const nSel = document.getElementById(`cmp-n${ab}`);
-    const prev = nSel.value; // 既に選ばれていた選手
+  for (let i = 0; i < _cmpCount; i++) {
+    const nSel = document.getElementById(`cmp-n${i}`);
+    if (!nSel) continue;
+    const prevName = savedNames?.[i] ?? nSel.value;
     nSel.innerHTML = `<option value="">選手を選択</option>`;
     validNames.forEach(n => {
       const o = document.createElement("option");
       o.value = n; o.textContent = n;
-      if (n === prev && validNames.includes(prev)) o.selected = true;
+      if (n === prevName) o.selected = true;
       nSel.appendChild(o);
     });
-    // 既選択が絞り込み後に存在しない場合はレース選択もリセット
-    if (prev && !validNames.includes(prev)) {
-      _buildOpts(document.getElementById(`cmp-s${ab}`), []);
+    if (prevName && !validNames.includes(prevName)) {
+      _buildOpts(document.getElementById(`cmp-s${i}`), []);
     } else {
-      onCmpName(ab);
+      onCmpNameIdx(i, savedRaces?.[i] ?? null);
     }
-  });
+  }
+}
+
+function onCmpNameIdx(idx, restoreToken) {
+  const name  = document.getElementById(`cmp-n${idx}`)?.value || "";
+  const event = document.getElementById("cmp-event")?.value  || "";
+  const sSel  = document.getElementById(`cmp-s${idx}`);
+  if (!sSel) return;
+  const filtered = allSessions.filter(s =>
+    (!name  || s.athlete_name === name) && (!event || getEventLabel(s) === event)
+  );
+  _buildOpts(sSel, filtered.map(s => {
+    const t     = s.data?.timing ? calcRaceTime(s.data.timing) : null;
+    const round = s.data?.athlete?.round_name || "";
+    const athletePrefix = !name && s.athlete_name ? s.athlete_name + "　" : "";
+    return { val: s.share_token, lbl: `${athletePrefix}${s.competition || "-"}  ${s.date || "-"}  ${round ? "[" + round + "] " : ""}${fmtTime(t)}` };
+  }));
+  if (restoreToken) sSel.value = restoreToken;
+}
+
+function onCmpEvent() {
+  _populateCmpAthletes();
+}
+
+function addCmpSession() {
+  if (_cmpCount >= CMP_MAX) return;
+  const savedNames = [], savedRaces = [];
+  for (let i = 0; i < _cmpCount; i++) {
+    savedNames.push(document.getElementById(`cmp-n${i}`)?.value || "");
+    savedRaces.push(document.getElementById(`cmp-s${i}`)?.value || "");
+  }
+  _cmpCount++;
+  buildCmpSessions(savedNames, savedRaces);
+}
+
+function removeCmpSession(idx) {
+  if (_cmpCount <= 2) return;
+  const savedNames = [], savedRaces = [];
+  for (let i = 0; i < _cmpCount; i++) {
+    savedNames.push(document.getElementById(`cmp-n${i}`)?.value || "");
+    savedRaces.push(document.getElementById(`cmp-s${i}`)?.value || "");
+  }
+  savedNames.splice(idx, 1);
+  savedRaces.splice(idx, 1);
+  _cmpCount--;
+  buildCmpSessions(savedNames, savedRaces);
 }
 
 function startCompare() {
-  const ta = document.getElementById("cmp-sa").value;
-  const tb = document.getElementById("cmp-sb").value;
-  if (!ta || !tb) { alert("A・B両方のレースを選択してください"); return; }
-  if (ta === tb)  { alert("同じレースは比較できません"); return; }
-  showCompare(ta, tb);
+  const tokens = [];
+  for (let i = 0; i < _cmpCount; i++) {
+    const t = document.getElementById(`cmp-s${i}`)?.value;
+    if (!t) { alert(`レース${CMP_LABELS[i]}を選択してください`); return; }
+    tokens.push(t);
+  }
+  if (new Set(tokens).size < tokens.length) { alert("同じレースが重複しています"); return; }
+  showCompareN(tokens);
 }
 
-function showCompare(ta, tb) {
-  const sA = allSessions.find(r => r.share_token === ta);
-  const sB = allSessions.find(r => r.share_token === tb);
-  if (!sA || !sB) return;
-  history.pushState({ compare: { ta, tb } }, "", `/compare?a=${ta}&b=${tb}`);
+function showCompare(ta, tb) { showCompareN([ta, tb]); }
+
+function showCompareN(tokens) {
+  const sessions = tokens.map(t => allSessions.find(r => r.share_token === t)).filter(Boolean);
+  if (sessions.length < 2) return;
+  const params = tokens.map((t, i) => `s${i}=${t}`).join("&");
+  history.pushState({}, "", `/compare?${params}`);
   destroyCharts();
-  renderCompare(sA, sB);
+  renderCompareN(sessions);
   hide("page-dashboard");
   hide("page-detail");
   show("page-compare");
 }
 
-function renderCompare(sA, sB) {
-  const dA = sA.data || {}, dB = sB.data || {};
-  const aA = dA.athlete || {}, aB = dB.athlete || {};
-  const tA = dA.timing  || {}, tB = dB.timing  || {};
-  const secA = dA.stroke_sections || [], secB = dB.stroke_sections || [];
-  const scA  = dA.stroke_counts   || {}, scB  = dB.stroke_counts   || {};
-  const rtA  = dA.reaction_time   ?? null, rtB  = dB.reaction_time  ?? null;
+function renderCompareN(sessions) {
+  const N            = sessions.length;
+  const isTwoSession = N === 2;
+  const EPS          = 0.005;
 
-  const strokesA = calcStrokes(secA, tA, aA.event), strokesB = calcStrokes(secB, tB, aB.event);
-  const isSC_cmp  = ((aA.event || "") + (aB.event || "")).includes("_SC");
-  const lapFn_cmp = isSC_cmp ? calcLap25m : calcLap50m;
-  const lapTitle_cmp = isSC_cmp ? "25mラップ" : "50mラップ";
-  const lapsA    = lapFn_cmp(tA),        lapsB    = lapFn_cmp(tB);
-  const splitsA  = calcSplits(tA),        splitsB  = calcSplits(tB);
-  const raceA    = calcRaceTime(tA),      raceB    = calcRaceTime(tB);
+  // ── データ抽出 ──
+  const datas    = sessions.map(s => s.data || {});
+  const athletes = datas.map(d => d.athlete || {});
+  const timings  = datas.map(d => d.timing  || {});
+  const sections = datas.map(d => d.stroke_sections || []);
+  const scs      = datas.map(d => d.stroke_counts   || {});
+  const rts      = datas.map(d => d.reaction_time ?? null);
 
-  const lblA = `${sA.competition || sA.athlete_name || "A"}  ${sA.date || ""}`.trim();
-  const lblB = `${sB.competition || sB.athlete_name || "B"}  ${sB.date || ""}`.trim();
+  const strokesList = sections.map((sec, i) => calcStrokes(sec, timings[i], athletes[i].event));
+  const isSC_cmp    = athletes.some(a => (a.event || "").includes("_SC"));
+  const lapFn       = isSC_cmp ? calcLap25m : calcLap50m;
+  const lapTitle    = isSC_cmp ? "25mラップ" : "50mラップ";
+  const lapsList    = timings.map(t => lapFn(t));
+  const splitsList  = timings.map(t => calcSplits(t));
+  const raceTimes   = timings.map(t => calcRaceTime(t));
 
-  const EPS = 0.005; // 小数2桁表示で同値と見なす閾値
-  // 差セル（時間: 低い方が良い。diff=A-B, 負ならAが良い）
-  function tdTime(a, b) {
-    if (a == null || b == null) return "<td>-</td>";
+  // ── ラベル ──
+  const headerLbls = sessions.map(s => {
+    const a = s.data?.athlete || {};
+    const round = a.round_name ? `[${a.round_name}]` : "";
+    return `${s.athlete_name || ""}　${s.competition || ""}　${s.date || ""}　${round}`.replace(/　+$/, "").trim();
+  });
+
+  // ── テーブルヘッダ（カラム色付き） ──
+  function colorTh(firstLabel) {
+    return `<tr><th>${firstLabel}</th>${sessions.map((_, i) =>
+      `<th style="background:${CMP_COLORS[i]}">${CMP_LABELS[i]}</th>`).join("")}${isTwoSession ? "<th>差(A−B)</th>" : ""}</tr>`;
+  }
+
+  // ── diff helpers (2件のみ) ──
+  function diffTime(a, b) {
+    if (!isTwoSession || a == null || b == null) return "";
     const d = a - b;
     const cls = Math.abs(d) < EPS ? "" : d < 0 ? "dg" : "dr";
-    return `<td class="${cls}">${(d >= 0 ? "+" : "") + d.toFixed(2)}</td>`;
+    return `<td class="${cls}">${d >= 0 ? "+" : ""}${d.toFixed(2)}</td>`;
   }
-  // 差セル（値: 高い方が良い hib=true, 低い方が良い hib=false）
-  function tdVal(a, b, hib = true) {
-    if (a == null || b == null) return "<td>-</td>";
+  function diffVal(a, b, hib = true) {
+    if (!isTwoSession || a == null || b == null) return "";
     const d = a - b, better = hib ? d > 0 : d < 0;
     const cls = Math.abs(d) < EPS ? "" : better ? "dg" : "dr";
-    return `<td class="${cls}">${(d >= 0 ? "+" : "") + d.toFixed(2)}</td>`;
+    return `<td class="${cls}">${d >= 0 ? "+" : ""}${d.toFixed(2)}</td>`;
   }
-
-  const allLapKeys    = [...new Set([...Object.keys(lapsA), ...Object.keys(lapsB)])];
-  const splitMapA     = Object.fromEntries(splitsA.map(s => [s.label, s.time]));
-  const splitMapB     = Object.fromEntries(splitsB.map(s => [s.label, s.time]));
-  const allSplitKeys  = [...new Set([...splitsA.map(s => s.label), ...splitsB.map(s => s.label)])];
-  const strokeMapA    = Object.fromEntries(strokesA.map(s => [s.label, s]));
-  const strokeMapB    = Object.fromEntries(strokesB.map(s => [s.label, s]));
-  const allStrokeKeys = [...new Set([...strokesA.map(s => s.label), ...strokesB.map(s => s.label)])];
-  const allScKeys     = [...new Set([...Object.keys(scA), ...Object.keys(scB)])];
-  const hasStrokes    = strokesA.some(s => s.ST != null) || strokesB.some(s => s.ST != null);
-  const hasSc         = allScKeys.some(k => scA[k] != null || scB[k] != null);
-  const showSplit     = allSplitKeys.length > allLapKeys.length;
+  function diffSc(a, b) {
+    if (!isTwoSession || a == null || b == null) return "";
+    const d = a - b;
+    return `<td class="${d < 0 ? "dg" : d > 0 ? "dr" : ""}">${d > 0 ? "+" : ""}${d}</td>`;
+  }
 
   function cmpTable(title, rows) {
-    return `<div class="section">
-      <div class="section-title">${title}</div>
-      <table class="cmp-tbl">${rows}</table>
-    </div>`;
+    return `<div class="section"><div class="section-title">${title}</div><table class="cmp-tbl">${rows}</table></div>`;
   }
-  const head4 = `<tr><th>区間</th><th class="ha">A</th><th class="hb">B</th><th>差(A−B)</th></tr>`;
+
+  // ── key sets ──
+  const allLapKeys    = [...new Set(lapsList.flatMap(l => Object.keys(l)))];
+  const allSplitKeys  = [...new Set(splitsList.flatMap(l => l.map(s => s.label)))];
+  const allStrokeKeys = [...new Set(strokesList.flatMap(ss => ss.map(s => s.label)))];
+  const allScKeys     = [...new Set(scs.flatMap(sc => Object.keys(sc)))];
+  const hasStrokes    = strokesList.some(ss => ss.some(s => s.ST != null));
+  const hasSc         = allScKeys.some(k => scs.some(sc => sc[k] != null));
+  const showSplit     = allSplitKeys.length > allLapKeys.length;
+
+  const strokeMaps = strokesList.map(ss => Object.fromEntries(ss.map(s => [s.label, s])));
+  const splitMaps  = splitsList.map(ss => Object.fromEntries(ss.map(s => [s.label, s.time])));
+
+  // ── レースタイム ──
+  const hasRt  = rts.some(r => r != null);
+  const rtRow  = hasRt
+    ? `<tr><td class="label-cell">RT</td>${rts.map(r => `<td>${r != null ? r.toFixed(2) + "s" : "-"}</td>`).join("")}${diffTime(rts[0], rts[1])}</tr>`
+    : "";
+  const totalRow = `<tr><td class="label-cell">合計</td>${raceTimes.map(t => `<td>${fmtTime(t)}</td>`).join("")}${diffTime(raceTimes[0], raceTimes[1])}</tr>`;
+
+  // ── ラップ行 ──
+  const lapRows = allLapKeys.map(k =>
+    `<tr><td class="label-cell">${k}</td>${lapsList.map(l => `<td>${fmtTime(l[k] ?? null)}</td>`).join("")}${diffTime(lapsList[0]?.[k] ?? null, lapsList[1]?.[k] ?? null)}</tr>`
+  ).join("");
+
+  // ── 区間タイム行 ──
+  const splitRows = allSplitKeys.map(k =>
+    `<tr><td class="label-cell">${k}</td>${splitMaps.map(m => `<td>${m[k] != null ? m[k].toFixed(2) : "-"}</td>`).join("")}${diffTime(splitMaps[0]?.[k] ?? null, splitMaps[1]?.[k] ?? null)}</tr>`
+  ).join("");
+
+  // ── ストローク行生成 ──
+  function strokeRows(metric, hib) {
+    return allStrokeKeys.map(k => {
+      const vals = strokeMaps.map(m => m[k]?.[metric] ?? null);
+      return `<tr><td class="label-cell">${k}</td>${vals.map(v => `<td>${fmtVal(v)}</td>`).join("")}${diffVal(vals[0], vals[1], hib)}</tr>`;
+    }).join("");
+  }
+
+  // ── ストローク数行 ──
+  const scRows = allScKeys.filter(k => scs.some(sc => sc[k] != null)).map(k => {
+    const vals = scs.map(sc => sc[k] ?? null);
+    return `<tr><td class="label-cell">${k}</td>${vals.map(v => `<td>${v ?? "-"}</td>`).join("")}${diffSc(vals[0], vals[1])}</tr>`;
+  }).join("");
+
+  // ── ヘッダバッジ ──
+  const badges = sessions.map((_, i) =>
+    `<span class="cmp-badge" style="background:${CMP_COLORS[i]}22;color:${CMP_COLORS[i]};border:1px solid ${CMP_COLORS[i]}55">${CMP_LABELS[i]}: ${headerLbls[i]}</span>`
+  ).join("");
 
   document.getElementById("compare-content").innerHTML = `
-    <div style="text-align:center;font-size:12px;color:#555;margin-bottom:6px">${sA.athlete_name || ""} ${getEventLabel(sA)}</div>
-    <div class="cmp-header-bar">
-      <span class="cmp-badge a">A: ${lblA}</span>
-      <span class="cmp-badge b">B: ${lblB}</span>
-    </div>
-
-    ${cmpTable("レースタイム", `
-      <tr><th></th><th class="ha">A</th><th class="hb">B</th><th>差(A−B)</th></tr>
-      ${(rtA != null || rtB != null) ? `<tr><td class="label-cell">RT</td><td>${rtA != null ? rtA.toFixed(2)+"s" : "-"}</td><td>${rtB != null ? rtB.toFixed(2)+"s" : "-"}</td>${tdTime(rtA, rtB)}</tr>` : ""}
-      <tr><td class="label-cell">合計</td><td>${fmtTime(raceA)}</td><td>${fmtTime(raceB)}</td>${tdTime(raceA, raceB)}</tr>
-    `)}
-
-    ${allLapKeys.length ? cmpTable(lapTitle_cmp, head4 + allLapKeys.map(k =>
-      `<tr><td class="label-cell">${k}</td><td>${fmtTime(lapsA[k]??null)}</td><td>${fmtTime(lapsB[k]??null)}</td>${tdTime(lapsA[k]??null,lapsB[k]??null)}</tr>`
-    ).join("")) : ""}
-
-    ${showSplit ? cmpTable("区間タイム", head4 + allSplitKeys.map(k =>
-      `<tr><td class="label-cell">${k}</td>
-       <td>${splitMapA[k]!=null?splitMapA[k].toFixed(2):"-"}</td>
-       <td>${splitMapB[k]!=null?splitMapB[k].toFixed(2):"-"}</td>
-       ${tdTime(splitMapA[k]??null,splitMapB[k]??null)}</tr>`
-    ).join("")) : ""}
-
+    <div class="cmp-header-bar">${badges}</div>
+    ${cmpTable("レースタイム", colorTh("") + rtRow + totalRow)}
+    ${allLapKeys.length  ? cmpTable(lapTitle,     colorTh("区間") + lapRows)   : ""}
+    ${showSplit          ? cmpTable("区間タイム",   colorTh("区間") + splitRows) : ""}
     ${allStrokeKeys.length ? `
-      ${cmpTable("泳速度 (m/s)", head4 + allStrokeKeys.map(k =>
-        `<tr><td class="label-cell">${k}</td><td>${fmtVal(strokeMapA[k]?.SV)}</td><td>${fmtVal(strokeMapB[k]?.SV)}</td>${tdVal(strokeMapA[k]?.SV??null,strokeMapB[k]?.SV??null,true)}</tr>`
-      ).join(""))}
-      ${cmpTable("ストロークタイム (s)", head4 + allStrokeKeys.map(k =>
-        `<tr><td class="label-cell">${k}</td><td>${fmtVal(strokeMapA[k]?.ST)}</td><td>${fmtVal(strokeMapB[k]?.ST)}</td>${tdVal(strokeMapA[k]?.ST??null,strokeMapB[k]?.ST??null,false)}</tr>`
-      ).join(""))}
-      ${cmpTable("ストローク長 (m)", head4 + allStrokeKeys.map(k =>
-        `<tr><td class="label-cell">${k}</td><td>${fmtVal(strokeMapA[k]?.SL)}</td><td>${fmtVal(strokeMapB[k]?.SL)}</td>${tdVal(strokeMapA[k]?.SL??null,strokeMapB[k]?.SL??null,true)}</tr>`
-      ).join(""))}
+      ${cmpTable("泳速度 (m/s)",       colorTh("区間") + strokeRows("SV", true))}
+      ${cmpTable("ストロークタイム (s)", colorTh("区間") + strokeRows("ST", false))}
+      ${cmpTable("ストローク長 (m)",    colorTh("区間") + strokeRows("SL", true))}
     ` : ""}
-
-    ${hasSc ? cmpTable("ストローク数", `
-      <tr><th>ラップ</th><th class="ha">A</th><th class="hb">B</th><th>差(A−B)</th></tr>
-      ${allScKeys.filter(k => scA[k]!=null||scB[k]!=null).map(k =>
-        `<tr><td class="label-cell">${k}</td><td>${scA[k]??"-"}</td><td>${scB[k]??"-"}</td>
-         ${scA[k]!=null&&scB[k]!=null
-           ? (() => { const d=scA[k]-scB[k]; return `<td class="${d<0?"dg":d>0?"dr":""}">${d>0?"+":""}${d}</td>`; })()
-           : "<td>-</td>"}</tr>`
-      ).join("")}
-    `) : ""}
-
+    ${hasSc ? cmpTable("ストローク数", colorTh("ラップ") + scRows) : ""}
     ${hasStrokes ? `
     <div class="section">
       <div class="section-title">グラフ比較</div>
-      <div style="margin-bottom:14px">
-        <div class="chart-title" style="color:#2980b9">泳速度 (m/s)</div>
-        <canvas id="cmp-sv" height="200"></canvas>
-      </div>
-      <div style="margin-bottom:14px">
-        <div class="chart-title" style="color:#e67e22">ストロークタイム (s)</div>
-        <canvas id="cmp-st" height="200"></canvas>
-      </div>
-      <div>
-        <div class="chart-title" style="color:#27ae60">ストローク長 (m)</div>
-        <canvas id="cmp-sl" height="200"></canvas>
-      </div>
+      <div style="margin-bottom:14px"><div class="chart-title" style="color:#2980b9">泳速度 (m/s)</div><canvas id="cmp-sv" height="200"></canvas></div>
+      <div style="margin-bottom:14px"><div class="chart-title" style="color:#e67e22">ストロークタイム (s)</div><canvas id="cmp-st" height="200"></canvas></div>
+      <div><div class="chart-title" style="color:#27ae60">ストローク長 (m)</div><canvas id="cmp-sl" height="200"></canvas></div>
     </div>` : ""}
   `;
 
   if (hasStrokes) {
-    const stroke = aA.stroke || aB.stroke || "";
-    const event  = aA.event  || aB.event  || "";
+    const stroke = athletes.map(a => a.stroke).find(Boolean) || "";
+    const event  = athletes.map(a => a.event).find(Boolean)  || "";
     const labels = allStrokeKeys;
 
-    // バンドグループ計算（詳細ページと同じロジック）
+    // バンドグループ
     let cmpBandGroups = null;
     if (stroke === "IM") {
       if (labels.length >= 12) cmpBandGroups = [3,3,3,3];
       else if (labels.length === 4) cmpBandGroups = [1,1,1,1];
     } else {
       const lapSize = (event || "").includes("_SC") ? 25 : 50;
-      const lapNos = labels.map(l => {
-        const m = l.match(/^(\d+)/);
-        return m ? Math.floor(parseInt(m[1]) / lapSize) : 0;
-      });
+      const lapNos  = labels.map(l => { const m = l.match(/^(\d+)/); return m ? Math.floor(parseInt(m[1]) / lapSize) : 0; });
       if (new Set(lapNos).size > 1) {
         const groups = []; let cnt = 1;
         for (let i = 1; i < lapNos.length; i++) {
-          if (lapNos[i] === lapNos[i-1]) { cnt++; }
-          else { groups.push(cnt); cnt = 1; }
+          if (lapNos[i] === lapNos[i - 1]) { cnt++; } else { groups.push(cnt); cnt = 1; }
         }
         groups.push(cnt);
         cmpBandGroups = groups;
-      } else if (lapNos.length > 0) {
-        cmpBandGroups = [lapNos.length];
+      } else if (labels.length > 0) {
+        cmpBandGroups = [labels.length];
       }
     }
 
+    const datasets = sessions.map((_, i) => ({
+      label:  headerLbls[i],
+      color:  CMP_COLORS[i],
+    }));
+
     setTimeout(() => {
-      makeCmpChart("cmp-sv", labels, labels.map(l => strokeMapA[l]?.SV??null), labels.map(l => strokeMapB[l]?.SV??null), "SV", stroke, event, lblA, lblB, cmpBandGroups);
-      makeCmpChart("cmp-st", labels, labels.map(l => strokeMapA[l]?.ST??null), labels.map(l => strokeMapB[l]?.ST??null), "ST", stroke, event, lblA, lblB, cmpBandGroups);
-      makeCmpChart("cmp-sl", labels, labels.map(l => strokeMapA[l]?.SL??null), labels.map(l => strokeMapB[l]?.SL??null), "SL", stroke, event, lblA, lblB, cmpBandGroups);
+      makeCmpChartN("cmp-sv", labels, datasets.map((d, i) => ({...d, values: labels.map(l => strokeMaps[i][l]?.SV ?? null)})), "SV", cmpBandGroups);
+      makeCmpChartN("cmp-st", labels, datasets.map((d, i) => ({...d, values: labels.map(l => strokeMaps[i][l]?.ST ?? null)})), "ST", cmpBandGroups);
+      makeCmpChartN("cmp-sl", labels, datasets.map((d, i) => ({...d, values: labels.map(l => strokeMaps[i][l]?.SL ?? null)})), "SL", cmpBandGroups);
     }, 50);
   }
 }
 
-function makeCmpChart(canvasId, labels, valA, valB, metric, stroke, event, lblA, lblB, bandGroups) {
+function makeCmpChartN(canvasId, labels, datasets, metric, bandGroups) {
   const ctx = document.getElementById(canvasId)?.getContext("2d");
   if (!ctx) return;
-  const range = autoYRange([...valA, ...valB], metric);
-  const cA = "#2980b9", cB = "#e74c3c";
+  const allVals = datasets.flatMap(d => d.values);
+  const range   = autoYRange(allVals, metric);
 
   const bandPlugin = {
-    id: "cmpBandPlugin",
+    id: "cmpBandPlugin_" + canvasId,
     beforeDraw(chart) {
       if (!bandGroups || !bandGroups.length) return;
       const { ctx, chartArea, scales } = chart;
@@ -684,15 +750,17 @@ function makeCmpChart(canvasId, labels, valA, valB, metric, stroke, event, lblA,
     type: "line",
     data: {
       labels,
-      datasets: [
-        { label: lblA, data: valA, borderColor: cA, backgroundColor: cA+"33", borderWidth: 2, pointRadius: 4, pointBackgroundColor: cA, fill: false, spanGaps: true, tension: 0.3 },
-        { label: lblB, data: valB, borderColor: cB, backgroundColor: cB+"33", borderWidth: 2, pointRadius: 4, pointBackgroundColor: cB, fill: false, spanGaps: true, tension: 0.3 },
-      ]
+      datasets: datasets.map(d => ({
+        label: d.label, data: d.values,
+        borderColor: d.color, backgroundColor: d.color + "33",
+        borderWidth: 2, pointRadius: 4, pointBackgroundColor: d.color,
+        fill: false, spanGaps: true, tension: 0.3
+      }))
     },
     options: {
       responsive: true,
       scales: {
-        y: { min: range[0]??undefined, max: range[1]??undefined, ticks: { font: { size: 11 } } },
+        y: { min: range[0] ?? undefined, max: range[1] ?? undefined, ticks: { font: { size: 11 } } },
         x: { ticks: { font: { size: 10 }, maxRotation: 45 } }
       },
       plugins: { legend: { display: true, position: "top", labels: { font: { size: 11 }, boxWidth: 12 } } }
@@ -995,12 +1063,22 @@ function showError(msg) {
   el.style.display = "flex";
 }
 
+// ── URL から比較トークン配列を取得（新: s0=…&s1=… / 旧: a=…&b=… に対応） ──
+function parseCmpTokens(urlP) {
+  const tokens = [];
+  for (let i = 0; i <= 3; i++) { const t = urlP.get(`s${i}`); if (t) tokens.push(t); }
+  if (!tokens.length) {
+    const a = urlP.get("a"), b = urlP.get("b");
+    if (a && b) { tokens.push(a, b); }
+  }
+  return tokens;
+}
+
 // ── エントリーポイント ──
 async function main() {
   const token = location.pathname.match(/\/r\/([0-9a-f-]{36})/i)?.[1];
   const urlP  = new URLSearchParams(location.search);
-  const cmpA  = location.pathname === "/compare" ? urlP.get("a") : null;
-  const cmpB  = location.pathname === "/compare" ? urlP.get("b") : null;
+  const cmpTokens = location.pathname === "/compare" ? parseCmpTokens(urlP) : [];
 
   if (token) {
     try {
@@ -1013,17 +1091,16 @@ async function main() {
       show("page-detail");
       renderDetail(rows[0].data, rows[0]);
     } catch(e) { showError(e.message); }
-  } else if (cmpA && cmpB) {
+  } else if (cmpTokens.length >= 2) {
     // 比較URL直アクセス: 全セッション読み込み後に比較表示
     try {
       const url = `${SUPABASE_URL}/rest/v1/race_sessions?select=*&order=created_at.desc`;
       const res = await fetch(url, { headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` } });
       allSessions = await res.json();
-      const sA = allSessions.find(r => r.share_token === cmpA);
-      const sB = allSessions.find(r => r.share_token === cmpB);
-      if (!sA || !sB) { showError("データが見つかりません"); return; }
+      const sessions = cmpTokens.map(t => allSessions.find(r => r.share_token === t)).filter(Boolean);
+      if (sessions.length < 2) { showError("データが見つかりません"); return; }
       hide("loading");
-      renderCompare(sA, sB);
+      renderCompareN(sessions);
       show("page-compare");
     } catch(e) { showError(e.message); }
   } else {
@@ -1031,14 +1108,18 @@ async function main() {
   }
 }
 
-window.addEventListener("popstate", e => {
+window.addEventListener("popstate", () => {
   const token = location.pathname.match(/\/r\/([0-9a-f-]{36})/i)?.[1];
-  const p = new URLSearchParams(location.search);
-  const cmpA = location.pathname === "/compare" ? p.get("a") : null;
-  const cmpB = location.pathname === "/compare" ? p.get("b") : null;
-  if (token) { showDetail(token); }
-  else if (cmpA && cmpB) { showCompare(cmpA, cmpB); }
-  else { hide("page-detail"); hide("page-compare"); show("page-dashboard"); }
+  const p     = new URLSearchParams(location.search);
+  const cmpTokens = location.pathname === "/compare" ? parseCmpTokens(p) : [];
+  if (token) {
+    showDetail(token);
+  } else if (cmpTokens.length >= 2) {
+    const sessions = cmpTokens.map(t => allSessions.find(r => r.share_token === t)).filter(Boolean);
+    if (sessions.length >= 2) { destroyCharts(); renderCompareN(sessions); show("page-compare"); hide("page-dashboard"); hide("page-detail"); }
+  } else {
+    hide("page-detail"); hide("page-compare"); show("page-dashboard");
+  }
 });
 
 main();
