@@ -264,7 +264,7 @@ function calcStrokes(sections, timing, event) {
   const nStr = (event || "").includes("_SC") ? 2 : 3;
   return sections.map(sec => {
     if (sec.start_time == null || sec.end_time == null)
-      return { label: sec.label, start_distance: sec.start_distance ?? null, SV: null, ST: null, SL: null };
+      return { label: sec.label, start_distance: sec.start_distance ?? null, SV: null, ST: null, SR: null, SL: null };
     const dur = sec.end_time - sec.start_time;
     const ST  = dur / nStr;
     const tEntries = Object.entries(timing)
@@ -281,7 +281,9 @@ function calcStrokes(sections, timing, event) {
       const d = nextM - (prevM || 0), t = nextT - prevT;
       if (t > 0) { SV = d / t; SL = SV * ST; }
     }
-    return { label: sec.label, start_distance: sec.start_distance ?? null, SV, ST, SL };
+    // SR（ストロークレート）= 1分あたりのストローク数 = 60 / ST。大きいほどテンポが速い
+    const SR = ST > 0 ? 60 / ST : null;
+    return { label: sec.label, start_distance: sec.start_distance ?? null, SV, ST, SR, SL };
   });
 }
 
@@ -674,7 +676,7 @@ function renderCompareN(sessions) {
     ${showSplit          ? cmpTable("区間タイム",   colorTh("区間") + splitRows) : ""}
     ${allStrokeKeys.length ? `
       ${cmpTable("泳速度 (m/s)",       colorTh("区間") + strokeRows("SV", true))}
-      ${cmpTable("ストロークタイム (s)", colorTh("区間") + strokeRows("ST", false))}
+      ${cmpTable("ストロークレート (回/分)", colorTh("区間") + strokeRows("SR", true))}
       ${cmpTable("ストローク長 (m)",    colorTh("区間") + strokeRows("SL", true))}
     ` : ""}
     ${hasSc ? cmpTable("ストローク数", colorTh("ラップ") + scRows) : ""}
@@ -683,7 +685,7 @@ function renderCompareN(sessions) {
       <div class="section-title">グラフ比較</div>
       ${isSC_cmp ? "" : pctToggleHtml()}
       <div style="margin-bottom:14px"><div class="chart-title ct" data-base="泳速度 (m/s)" style="color:#2980b9">泳速度 (m/s)</div><canvas id="cmp-sv" height="200"></canvas></div>
-      <div style="margin-bottom:14px"><div class="chart-title ct" data-base="ストロークタイム (s)" style="color:#e67e22">ストロークタイム (s)</div><canvas id="cmp-st" height="200"></canvas></div>
+      <div style="margin-bottom:14px"><div class="chart-title ct" data-base="ストロークレート (回/分)" style="color:#e67e22">ストロークレート (回/分)</div><canvas id="cmp-st" height="200"></canvas></div>
       <div><div class="chart-title ct" data-base="ストローク長 (m)" style="color:#27ae60">ストローク長 (m)</div><canvas id="cmp-sl" height="200"></canvas></div>
     </div>` : ""}
   `;
@@ -720,7 +722,7 @@ function renderCompareN(sessions) {
 
     _redrawFn = () => {
       makeCmpChartN("cmp-sv", labels, datasets.map((d, i) => ({...d, values: labels.map(l => strokeMaps[i][l]?.SV ?? null)})), "SV", cmpBandGroups);
-      makeCmpChartN("cmp-st", labels, datasets.map((d, i) => ({...d, values: labels.map(l => strokeMaps[i][l]?.ST ?? null)})), "ST", cmpBandGroups);
+      makeCmpChartN("cmp-st", labels, datasets.map((d, i) => ({...d, values: labels.map(l => strokeMaps[i][l]?.SR ?? null)})), "SR", cmpBandGroups);
       makeCmpChartN("cmp-sl", labels, datasets.map((d, i) => ({...d, values: labels.map(l => strokeMaps[i][l]?.SL ?? null)})), "SL", cmpBandGroups);
     };
     setTimeout(_redrawFn, 50);
@@ -861,10 +863,10 @@ function renderDetail(data, meta) {
     <div class="section">
       <div class="section-title">ストローク分析</div>
       <table>
-        <tr><th>区間</th><th>泳速度 (m/s)</th><th>ストロークタイム (s)</th><th>ストローク長 (m)</th></tr>
+        <tr><th>区間</th><th>泳速度 (m/s)</th><th>ストロークレート (回/分)</th><th>ストローク長 (m)</th></tr>
         ${strokes.map(s => `<tr>
           <td class="label-cell">${s.label}</td>
-          <td>${fmtVal(s.SV)}</td><td>${fmtVal(s.ST)}</td><td>${fmtVal(s.SL)}</td>
+          <td>${fmtVal(s.SV)}</td><td>${fmtVal(s.SR, 1)}</td><td>${fmtVal(s.SL)}</td>
         </tr>`).join("")}
       </table>
     </div>` : ""}
@@ -881,11 +883,11 @@ function renderDetail(data, meta) {
 
     ${strokes.some(s => s.ST != null) ? `
     <div class="section">
-      <div class="section-title">グラフ (SV・ST・SL)</div>
+      <div class="section-title">グラフ (SV・SR・SL)</div>
       ${isSC ? "" : pctToggleHtml()}
       <div class="chart-grid">
         <div><div class="chart-title ct" data-base="泳速度 (m/s)">泳速度 (m/s)</div><div class="chart-wrap"><canvas id="chart-sv"></canvas></div></div>
-        <div><div class="chart-title ct" data-base="ストロークタイム (s)">ストロークタイム (s)</div><div class="chart-wrap"><canvas id="chart-st"></canvas></div></div>
+        <div><div class="chart-title ct" data-base="ストロークレート (回/分)">ストロークレート (回/分)</div><div class="chart-wrap"><canvas id="chart-st"></canvas></div></div>
         <div><div class="chart-title ct" data-base="ストローク長 (m)">ストローク長 (m)</div><div class="chart-wrap"><canvas id="chart-sl"></canvas></div></div>
       </div>
     </div>` : ""}
@@ -939,7 +941,7 @@ function getYRange(event, stroke, metric) {
 }
 
 // 自動スケール: データの実値から min/max を計算し、最小スパンとパディングを保証
-const AUTO_MIN_SPAN = { SV: 0.40, ST: 0.40, SL: 0.50, PCT: 10 };
+const AUTO_MIN_SPAN = { SV: 0.40, ST: 0.40, SR: 6, SL: 0.50, PCT: 10 };
 
 // ── 1本目比（%）表示（試験機能・長水路のみ）──
 let _pctMode = false;
@@ -956,7 +958,7 @@ function pctToggleHtml() {
       <button class="pct-btn on" data-mode="abs" onclick="setPctMode(false)">実測値</button>
       <button class="pct-btn" data-mode="pct" onclick="setPctMode(true)">1本目比（%）</button>
     </div>
-    <div class="pct-note">※各区間を、1本目（最初の3区間の平均）を100%とした値で表示しています（試験機能）。ST（ストロークタイム）は数値が上がるほどテンポが遅くなります。</div>`;
+    <div class="pct-note">※各区間を、1本目（最初の3区間の平均）を100%とした値で表示しています（試験機能）。SR（ストロークレート）は数値が上がるほどテンポが速いことを表します。</div>`;
 }
 function setPctMode(on) {
   _pctMode = !!on;
@@ -996,7 +998,7 @@ function makeChart(canvasId, labels, values, metric, stroke, bandGroups, event) 
   const ctx = document.getElementById(canvasId).getContext("2d");
   if (_pctMode) values = toPct(values);
   const range = autoYRange(values, _pctMode ? "PCT" : metric);
-  const color = metric === "SV" ? "#2980b9" : metric === "ST" ? "#e67e22" : "#27ae60";
+  const color = metric === "SV" ? "#2980b9" : metric === "SR" ? "#e67e22" : "#27ae60";
 
   // 背景バンドプラグイン
   const bandPlugin = {
@@ -1075,7 +1077,7 @@ const pctBaselinePlugin = {
 function renderCharts(strokes, stroke, event) {
   const labels = strokes.map(s => s.label);
   const svVals = strokes.map(s => s.SV);
-  const stVals = strokes.map(s => s.ST);
+  const stVals = strokes.map(s => s.SR);
   const slVals = strokes.map(s => s.SL);
 
   // バンドグループ計算
@@ -1109,7 +1111,7 @@ function renderCharts(strokes, stroke, event) {
 
   _redrawFn = () => {
     makeChart("chart-sv", labels, svVals, "SV", stroke, bandGroups, event);
-    makeChart("chart-st", labels, stVals, "ST", stroke, bandGroups, event);
+    makeChart("chart-st", labels, stVals, "SR", stroke, bandGroups, event);
     makeChart("chart-sl", labels, slVals, "SL", stroke, bandGroups, event);
   };
   setTimeout(_redrawFn, 50);
