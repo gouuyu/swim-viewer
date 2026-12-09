@@ -112,6 +112,11 @@ tr:last-child td { border-bottom: none; }
 .cmp-badge { padding:5px 13px; border-radius:16px; font-size:12px; font-weight:700; }
 .cmp-tbl td.dg { color:#1e8449; font-weight:600; }
 .cmp-tbl td.dr { color:#c0392b; font-weight:600; }
+.pct-toggle { display:flex; gap:6px; margin-bottom:6px; }
+.pct-btn { flex:1; padding:7px 6px; border:1px solid #aed6f1; background:white; color:#1a5276;
+           border-radius:8px; font-size:12px; cursor:pointer; }
+.pct-btn.on { background:#1a5276; color:white; border-color:#1a5276; }
+.pct-note { display:none; font-size:10px; color:#888; margin-bottom:8px; line-height:1.5; }
 .cmp-add-btn { width:100%; background:#e8f4fd; color:#1a5276; border:1px solid #aed6f1;
                border-radius:8px; padding:8px 14px; font-size:13px; cursor:pointer;
                margin-bottom:6px; text-align:center; }
@@ -557,6 +562,7 @@ function showCompareN(tokens) {
 }
 
 function renderCompareN(sessions) {
+  _pctMode = false;
   const N            = sessions.length;
   const isTwoSession = N === 2;
   const EPS          = 0.005;
@@ -675,9 +681,10 @@ function renderCompareN(sessions) {
     ${hasStrokes ? `
     <div class="section">
       <div class="section-title">グラフ比較</div>
-      <div style="margin-bottom:14px"><div class="chart-title" style="color:#2980b9">泳速度 (m/s)</div><canvas id="cmp-sv" height="200"></canvas></div>
-      <div style="margin-bottom:14px"><div class="chart-title" style="color:#e67e22">ストロークタイム (s)</div><canvas id="cmp-st" height="200"></canvas></div>
-      <div><div class="chart-title" style="color:#27ae60">ストローク長 (m)</div><canvas id="cmp-sl" height="200"></canvas></div>
+      ${isSC_cmp ? "" : pctToggleHtml()}
+      <div style="margin-bottom:14px"><div class="chart-title ct" data-base="泳速度 (m/s)" style="color:#2980b9">泳速度 (m/s)</div><canvas id="cmp-sv" height="200"></canvas></div>
+      <div style="margin-bottom:14px"><div class="chart-title ct" data-base="ストロークタイム (s)" style="color:#e67e22">ストロークタイム (s)</div><canvas id="cmp-st" height="200"></canvas></div>
+      <div><div class="chart-title ct" data-base="ストローク長 (m)" style="color:#27ae60">ストローク長 (m)</div><canvas id="cmp-sl" height="200"></canvas></div>
     </div>` : ""}
   `;
 
@@ -711,19 +718,21 @@ function renderCompareN(sessions) {
       color:  CMP_COLORS[i],
     }));
 
-    setTimeout(() => {
+    _redrawFn = () => {
       makeCmpChartN("cmp-sv", labels, datasets.map((d, i) => ({...d, values: labels.map(l => strokeMaps[i][l]?.SV ?? null)})), "SV", cmpBandGroups);
       makeCmpChartN("cmp-st", labels, datasets.map((d, i) => ({...d, values: labels.map(l => strokeMaps[i][l]?.ST ?? null)})), "ST", cmpBandGroups);
       makeCmpChartN("cmp-sl", labels, datasets.map((d, i) => ({...d, values: labels.map(l => strokeMaps[i][l]?.SL ?? null)})), "SL", cmpBandGroups);
-    }, 50);
+    };
+    setTimeout(_redrawFn, 50);
   }
 }
 
 function makeCmpChartN(canvasId, labels, datasets, metric, bandGroups) {
   const ctx = document.getElementById(canvasId)?.getContext("2d");
   if (!ctx) return;
+  if (_pctMode) datasets = datasets.map(d => ({ ...d, values: toPct(d.values) }));
   const allVals = datasets.flatMap(d => d.values);
-  const range   = autoYRange(allVals, metric);
+  const range   = autoYRange(allVals, _pctMode ? "PCT" : metric);
 
   const bandPlugin = {
     id: "cmpBandPlugin_" + canvasId,
@@ -760,12 +769,13 @@ function makeCmpChartN(canvasId, labels, datasets, metric, bandGroups) {
     options: {
       responsive: true,
       scales: {
-        y: { min: range[0] ?? undefined, max: range[1] ?? undefined, ticks: { font: { size: 11 } } },
+        y: { min: range[0] ?? undefined, max: range[1] ?? undefined,
+             ticks: _pctMode ? { font: { size: 11 }, callback: v => v + "%" } : { font: { size: 11 } } },
         x: { ticks: { font: { size: 10 }, maxRotation: 45 } }
       },
       plugins: { legend: { display: true, position: "top", labels: { font: { size: 11 }, boxWidth: 12 } } }
     },
-    plugins: [bandPlugin]
+    plugins: [bandPlugin, pctBaselinePlugin]
   });
   _charts.push(chart);
 }
@@ -793,6 +803,7 @@ function renderDetail(data, meta) {
   const secondHalf = midPt && lastPt && timing[midPt] != null && timing[lastPt] != null
                      ? timing[lastPt] - timing[midPt] : null;
 
+  _pctMode = false;
   destroyCharts();
   document.getElementById("detail-content").innerHTML = `
     <div class="header">
@@ -871,10 +882,11 @@ function renderDetail(data, meta) {
     ${strokes.some(s => s.ST != null) ? `
     <div class="section">
       <div class="section-title">グラフ (SV・ST・SL)</div>
+      ${isSC ? "" : pctToggleHtml()}
       <div class="chart-grid">
-        <div><div class="chart-title">泳速度 (m/s)</div><div class="chart-wrap"><canvas id="chart-sv"></canvas></div></div>
-        <div><div class="chart-title">ストロークタイム (s)</div><div class="chart-wrap"><canvas id="chart-st"></canvas></div></div>
-        <div><div class="chart-title">ストローク長 (m)</div><div class="chart-wrap"><canvas id="chart-sl"></canvas></div></div>
+        <div><div class="chart-title ct" data-base="泳速度 (m/s)">泳速度 (m/s)</div><div class="chart-wrap"><canvas id="chart-sv"></canvas></div></div>
+        <div><div class="chart-title ct" data-base="ストロークタイム (s)">ストロークタイム (s)</div><div class="chart-wrap"><canvas id="chart-st"></canvas></div></div>
+        <div><div class="chart-title ct" data-base="ストローク長 (m)">ストローク長 (m)</div><div class="chart-wrap"><canvas id="chart-sl"></canvas></div></div>
       </div>
     </div>` : ""}
 
@@ -927,7 +939,37 @@ function getYRange(event, stroke, metric) {
 }
 
 // 自動スケール: データの実値から min/max を計算し、最小スパンとパディングを保証
-const AUTO_MIN_SPAN = { SV: 0.40, ST: 0.40, SL: 0.50 };
+const AUTO_MIN_SPAN = { SV: 0.40, ST: 0.40, SL: 0.50, PCT: 10 };
+
+// ── 1本目比（%）表示（試験機能・長水路のみ）──
+let _pctMode = false;
+let _redrawFn = null;
+// 最初の3つの有効値の平均を100%とする
+function toPct(values) {
+  const base = values.filter(v => v != null && isFinite(v)).slice(0, 3);
+  if (!base.length) return values.map(() => null);
+  const b = base.reduce((a, x) => a + x, 0) / base.length;
+  return values.map(v => (v == null || !isFinite(v)) ? null : v / b * 100);
+}
+function pctToggleHtml() {
+  return `<div class="pct-toggle">
+      <button class="pct-btn on" data-mode="abs" onclick="setPctMode(false)">実測値</button>
+      <button class="pct-btn" data-mode="pct" onclick="setPctMode(true)">1本目比（%）</button>
+    </div>
+    <div class="pct-note">※各区間を、1本目（最初の3区間の平均）を100%とした値で表示しています（試験機能）。ST（ストロークタイム）は数値が上がるほどテンポが遅くなります。</div>`;
+}
+function setPctMode(on) {
+  _pctMode = !!on;
+  document.querySelectorAll(".pct-btn").forEach(b =>
+    b.classList.toggle("on", (b.dataset.mode === "pct") === _pctMode));
+  document.querySelectorAll(".pct-note").forEach(n => n.style.display = _pctMode ? "block" : "none");
+  document.querySelectorAll(".ct").forEach(el => {
+    const base = el.dataset.base || "";
+    el.textContent = _pctMode ? base.replace(/\s*\(.*\)$/, "") + " ― 1本目比 (%)" : base;
+  });
+  destroyCharts();
+  if (_redrawFn) _redrawFn();
+}
 function autoYRange(values, metric) {
   const valid = [].concat(values).filter(v => v != null && isFinite(v));
   if (!valid.length) return [undefined, undefined];
@@ -952,7 +994,8 @@ const IM_BAND_COLORS = ["rgba(234,240,251,0.6)", "rgba(253,242,227,0.6)",
 
 function makeChart(canvasId, labels, values, metric, stroke, bandGroups, event) {
   const ctx = document.getElementById(canvasId).getContext("2d");
-  const range = autoYRange(values, metric);
+  if (_pctMode) values = toPct(values);
+  const range = autoYRange(values, _pctMode ? "PCT" : metric);
   const color = metric === "SV" ? "#2980b9" : metric === "ST" ? "#e67e22" : "#27ae60";
 
   // 背景バンドプラグイン
@@ -1001,15 +1044,33 @@ function makeChart(canvasId, labels, values, metric, stroke, bandGroups, event) 
         y: {
           min: range[0] ?? undefined,
           max: range[1] ?? undefined,
-          ticks: { font: { size: 10 }, stepSize: 0.1 },
+          ticks: _pctMode
+            ? { font: { size: 10 }, callback: v => v + "%" }
+            : { font: { size: 10 }, stepSize: 0.1 },
           grid: { color: "#eee" }
         }
       }
     },
-    plugins: [bandPlugin]
+    plugins: [bandPlugin, pctBaselinePlugin]
   });
   _charts.push(chart);
 }
+
+// 1本目比モード時に100%の基準線を点線で描く
+const pctBaselinePlugin = {
+  id: "pctBaseline",
+  afterDraw(chart) {
+    if (!_pctMode) return;
+    const y = chart.scales.y, area = chart.chartArea;
+    const py = y.getPixelForValue(100);
+    if (py < area.top || py > area.bottom) return;
+    const ctx = chart.ctx;
+    ctx.save();
+    ctx.setLineDash([4, 4]); ctx.strokeStyle = "rgba(0,0,0,0.35)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(area.left, py); ctx.lineTo(area.right, py); ctx.stroke();
+    ctx.restore();
+  }
+};
 
 function renderCharts(strokes, stroke, event) {
   const labels = strokes.map(s => s.label);
@@ -1046,11 +1107,12 @@ function renderCharts(strokes, stroke, event) {
     }
   }
 
-  setTimeout(() => {
+  _redrawFn = () => {
     makeChart("chart-sv", labels, svVals, "SV", stroke, bandGroups, event);
     makeChart("chart-st", labels, stVals, "ST", stroke, bandGroups, event);
     makeChart("chart-sl", labels, slVals, "SL", stroke, bandGroups, event);
-  }, 50);
+  };
+  setTimeout(_redrawFn, 50);
 }
 
 // ── ユーティリティ ──
