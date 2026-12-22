@@ -81,6 +81,12 @@ td { padding: 5px 8px; text-align: center; border-bottom: 1px solid #f0f0f0; }
 tr:nth-child(even) td { background: #f7f9fc; }
 tr:last-child td { border-bottom: none; }
 .label-cell { text-align: left; color: #444; }
+/* ターン分析（試験）: ターンが多いと横にスクロール */
+.turn-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.turn-tbl th, .turn-tbl td { white-space: nowrap; }
+.turn-tbl .label-cell { position: sticky; left: 0; background: #fff; z-index: 1; }
+.turn-tbl tr:nth-child(even) .label-cell { background: #f7f9fc; }
+.turn-note { font-size: 10px; color: #888; margin-top: 6px; line-height: 1.5; }
 
 .footer { text-align: center; color: #aaa; font-size: 10px; padding: 16px 0; }
 
@@ -206,6 +212,59 @@ function fmtTime(s) {
   return m > 0 ? `${m}:${sec}` : `${sec}`;
 }
 function fmtVal(v, d = 2) { return v == null ? "-" : Number(v).toFixed(d); }
+
+// ── ターン分析（試験）──
+// 分析ツール（core/calculator.py の turn_results、config.py の TURN_ROWS）と同じ計算・表記。
+// data.turns を持つレース（新しいツールで上げたもの）だけ表示する。
+const TURN_ROWS = [
+  ["壁到達→浮き上がり (s)",         "wall_to_breakout"],
+  ["浮き上がり距離 (m)",            "breakout_distance"],
+  ["水中推進効率 (m/s)",            "underwater_efficiency"],
+  ["浮き上がり→15m (s)",            "breakout_to_15m"],
+  ["浮き上がり→15m 平均速度 (m/s)", "breakout_to_15m_speed"],
+  ["ターン後15mタイム (s)",          "turn_15m"],
+  ["ターン区間タイム 20m (s)",       "turn_20m"],
+];
+function calcTurns(data) {
+  const turns  = Array.isArray(data?.turns) ? data.turns : [];
+  const timing = data?.timing || {};
+  const num = v => (typeof v === "number" && isFinite(v)) ? v : null;
+  const pos = v => (v != null && v > 0) ? v : null;
+  const diff = (a, b) => (a != null && b != null) ? pos(a - b) : null;
+  return turns.filter(t => t && num(t.wall_m) != null).map(t => {
+    const w = t.wall_m;
+    const tPre = num(timing[`${w - 5}m`]), tWall = num(timing[`${w}m`]), tPost = num(timing[`${w + 15}m`]);
+    const bt = num(t.breakout_time);
+    let bd = num(t.breakout_distance);
+    if (bd != null && !(bd > 0 && bd < 15)) bd = null;
+    const w2b = diff(bt, tWall), b15 = diff(tPost, bt);
+    return {
+      wall_m: w,
+      wall_to_breakout:      w2b,
+      breakout_distance:     bd,
+      underwater_efficiency: (bd != null && w2b) ? bd / w2b : null,
+      breakout_to_15m:       b15,
+      breakout_to_15m_speed: (bd != null && b15) ? (15 - bd) / b15 : null,
+      turn_15m: diff(tPost, tWall),
+      turn_20m: diff(tPost, tPre),
+    };
+  });
+}
+function turnTableHtml(data) {
+  const turns = calcTurns(data);
+  if (!turns.length) return "";
+  const cell = v => v == null ? "—" : v.toFixed(2);
+  return `
+    <div class="section">
+      <div class="section-title">ターン分析（試験）</div>
+      <div class="turn-wrap"><table class="turn-tbl">
+        <tr><th>項目</th>${turns.map((t, i) => `<th>T${i + 1}<br><span style="font-weight:400;font-size:10px">${t.wall_m}m</span></th>`).join("")}</tr>
+        ${TURN_ROWS.map(([label, key]) =>
+          `<tr><td class="label-cell">${label}</td>${turns.map(t => `<td>${cell(t[key])}</td>`).join("")}</tr>`).join("")}
+      </table></div>
+      <div class="turn-note">壁到達は通過時刻（公式タイム／手動）。距離はそのターン壁からの水平距離。水中推進効率＝浮き上がり距離÷壁到達→浮き上がり（回転と蹴りを含む）。距離を測っていないターンは「—」。</div>
+    </div>`;
+}
 
 function calcRaceTime(timing) {
   const keys = Object.keys(timing).filter(k => k !== "シグナル");
@@ -881,6 +940,8 @@ function renderDetail(data, meta) {
           `<tr><td class="label-cell">${k}</td><td>${v}</td></tr>`).join("")}
       </table>
     </div>` : ""}
+
+    ${turnTableHtml(data)}
 
     ${strokes.some(s => s.ST != null) ? `
     <div class="section">
