@@ -213,6 +213,85 @@ function fmtTime(s) {
 }
 function fmtVal(v, d = 2) { return v == null ? "-" : Number(v).toFixed(d); }
 
+// ── スタート分析 ──
+// 分析ツール（core/calculator.py）と同じ計算。項目・桁数はPDFのスタート分析と同じ。
+// スタートの記録（入水・浮き上がり）があるレースだけ表示する。
+const START_ROWS = [
+  ["RT (s)",             "rt",                  2],
+  ["フライト時間 (s)",   "flight_time",         3],
+  ["飛距離 (m)",         "jump_distance",       2],
+  ["浮き上がり地点 (m)", "breakout_distance",   2],
+  ["浮き上がり時間 (s)", "breakout_elapsed",    2],
+  ["水中移動距離 (m)",   "underwater_distance", 2],
+  ["水中移動時間 (s)",   "underwater_time",     2],
+  ["水中移動速度 (m/s)", "underwater_velocity", 2],
+];
+// 画像上の4点 src と実距離の4点 dst から射影変換を求め、点 p を変換する（解けなければ null）
+function projectPoint(src, dst, p) {
+  const A = [];
+  src.forEach(([x, y], i) => {
+    const [X, Y] = dst[i];
+    A.push([x, y, 1, 0, 0, 0, -x * X, -y * X, X]);
+    A.push([0, 0, 0, x, y, 1, -x * Y, -y * Y, Y]);
+  });
+  for (let c = 0; c < 8; c++) {
+    let m = c;
+    for (let i = c + 1; i < 8; i++) if (Math.abs(A[i][c]) > Math.abs(A[m][c])) m = i;
+    if (Math.abs(A[m][c]) < 1e-12) return null;
+    [A[c], A[m]] = [A[m], A[c]];
+    for (let i = 0; i < 8; i++) {
+      if (i === c) continue;
+      const f = A[i][c] / A[c][c];
+      for (let k = c; k < 9; k++) A[i][k] -= f * A[c][k];
+    }
+  }
+  const h = A.map((row, i) => row[8] / row[i]);
+  const w = h[6] * p[0] + h[7] * p[1] + 1;
+  const out = [(h[0] * p[0] + h[1] * p[1] + h[2]) / w, (h[3] * p[0] + h[4] * p[1] + h[5]) / w];
+  return out.every(isFinite) ? out : null;
+}
+function calcStart(data) {
+  const j = data?.jump || {};
+  const num = v => (typeof v === "number" && isFinite(v)) ? v : null;
+  const sub = (a, b) => (a != null && b != null) ? a - b : null;
+  const isPt = v => Array.isArray(v) && v.length === 2 && v.every(n => num(n) != null);
+  const signal = num(data?.timing?.["シグナル"]), rt = num(data?.reaction_time);
+  const et = num(j.entry_time), bt = num(j.breakout_time), bd = num(j.breakout_distance);
+  // 飛距離: 入水キャリブ4点（壁・5m × 手前・奥）から、入水位置の壁からの距離を求める
+  let jd = null;
+  const src = ["手前壁", "手前5m", "奥壁", "奥5m"].map(l => j.entry_calib_points?.[l]);
+  if (src.every(isPt) && isPt(j.entry_point)) {
+    const w = num(j.course_width_m) ?? 2.5;
+    const q = projectPoint(src, [[0, 0], [5, 0], [0, w], [5, w]], j.entry_point);
+    if (q && q[0] >= 0) jd = q[0];
+  }
+  const ud = sub(bd, jd), ut = sub(bt, et);
+  return {
+    recorded: et != null || bt != null || bd != null || jd != null,
+    rt,
+    flight_time:         sub(sub(et, signal), rt),
+    jump_distance:       jd,
+    breakout_distance:   bd,
+    breakout_elapsed:    sub(bt, signal),
+    underwater_distance: ud,
+    underwater_time:     ut,
+    underwater_velocity: (ud != null && ut != null && ut > 0) ? ud / ut : null,
+  };
+}
+function startTableHtml(data) {
+  const st = calcStart(data);
+  if (!st.recorded) return "";
+  return `
+    <div class="section">
+      <div class="section-title">スタート分析</div>
+      <table>
+        <tr><th>項目</th><th>値</th></tr>
+        ${START_ROWS.map(([label, key, d]) =>
+          `<tr><td class="label-cell">${label}</td><td>${st[key] == null ? "—" : st[key].toFixed(d)}</td></tr>`).join("")}
+      </table>
+    </div>`;
+}
+
 // ── ターン分析（試験）──
 // 分析ツール（core/calculator.py の turn_results、config.py の TURN_ROWS）と同じ計算・表記。
 // data.turns を持つレース（新しいツールで上げたもの）だけ表示する。
@@ -940,6 +1019,8 @@ function renderDetail(data, meta) {
           `<tr><td class="label-cell">${k}</td><td>${v}</td></tr>`).join("")}
       </table>
     </div>` : ""}
+
+    ${startTableHtml(data)}
 
     ${turnTableHtml(data)}
 
